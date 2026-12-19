@@ -44,15 +44,21 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json ./server/
 
-# Nur die schlanken Server-Produktions-Abhaengigkeiten installieren und better-sqlite3 uebersetzen
+# Nur die schlanken Server-Produktions-Abhaengigkeiten installieren und better-sqlite3 uebersetzen.
+# --omit=optional: sonst kommen ueber optionale Peers der Frontend-Pakete auch SvelteKit,
+# vite und esbuild mit ins Image, die zur Laufzeit niemand laedt.
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci --workspace server --include-workspace-root=false --omit=dev --ignore-scripts && \
+    npm ci --workspace server --include-workspace-root=false --omit=dev --omit=optional --ignore-scripts && \
     npm rebuild better-sqlite3
 
 # ---------- 3. Betreiben ----------
 FROM node:22-alpine AS runtime
 
-RUN apk add --no-cache bash
+# npm, npx und corepack braucht zur Laufzeit niemand; ihre mitgelieferten Pakete
+# tauchen sonst in jedem Schwachstellen-Scan des Images auf.
+RUN apk add --no-cache bash && \
+    rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
+           /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 
 # Nicht als root. Der Datenordner gehoert dem Dienstkonto, damit die Datenbank
 # beschreibbar ist, ohne dass irgendetwas mit vollen Rechten laeuft.
@@ -65,6 +71,11 @@ COPY --from=build --chown=tt:tt /app/node_modules ./node_modules
 COPY --from=build --chown=tt:tt /app/server/package.json ./package.json
 COPY --from=js-builder --chown=tt:tt /app/server/admin.mjs ./admin.mjs
 COPY --from=js-builder --chmod=755 /app/tt /usr/local/bin/tt
+
+# Der Build laesst die Server-Abhaengigkeiten extern. Liegt eine davon nicht in
+# /app/node_modules (etwa weil npm sie unter server/node_modules abgelegt hat),
+# soll der Build scheitern und nicht erst der Container beim Start.
+RUN node --input-type=module -e "await import('drizzle-orm/better-sqlite3'); await import('@simplewebauthn/server'); new (await import('better-sqlite3')).default(':memory:').close()"
 
 RUN mkdir -p /data && chown tt:tt /data
 VOLUME ["/data"]
