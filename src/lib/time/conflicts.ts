@@ -10,7 +10,8 @@ export type DayConflict = "full-day-absence" | "project-time" | "absence-taken" 
  *
  * @returns "full-day-absence" wenn ein Projekteintrag an einem Ganztags-Abwesenheitstag liegt,
  *          "project-time" wenn eine Ganztags-Abwesenheit an einem Tag mit Projektzeit liegt,
- *          "absence-taken" wenn die Abwesenheit mit den vorhandenen über einen Tag käme,
+ *          "absence-taken" wenn die Abwesenheit mit den vorhandenen über einen Tag käme
+ *          (beim Bearbeiten nur, wenn der Anteil dabei wächst),
  *          sonst null.
  */
 export function dayConflict(
@@ -40,7 +41,15 @@ export function dayConflict(
 		const taken = sameDay
 			.filter((e) => e.activityId === absenceId)
 			.reduce((sum, e) => sum + (e.dayFraction ?? 1), 0);
-		if (taken + (candidate.dayFraction ?? 1) > 1 + 1e-9) return "absence-taken";
+		const fraction = candidate.dayFraction ?? 1;
+		// Bestände kennen Tage mit mehr als einem Tag Abwesenheit. Solche Einträge
+		// müssen bearbeitbar bleiben, solange die Änderung die Summe nicht erhöht.
+		const edited =
+			opts.excludeId == null ? undefined : entries.find((e) => e.id === opts.excludeId);
+		const sameDayAbsenceEdit =
+			edited != null && edited.activityId === absenceId && fmtDate(edited.startTs) === key;
+		const grows = !sameDayAbsenceEdit || fraction > (edited.dayFraction ?? 1) + 1e-9;
+		if (grows && taken + fraction > 1 + 1e-9) return "absence-taken";
 	}
 	return null;
 }

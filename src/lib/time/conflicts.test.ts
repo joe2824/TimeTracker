@@ -87,6 +87,38 @@ describe("dayConflict", () => {
 		).toBeNull();
 	});
 
+	describe("Bestand mit zwei ganzen Abwesenheiten am selben Tag", () => {
+		const doubled = [e("a1", ABS, DAY, 1), e("a2", ABS, DAY, 1)];
+		const edit = (entries: Entry[], dayFraction: number, excludeId = "a1") =>
+			dayConflict(entries, { activityId: ABS, startTs: DAY, dayFraction }, ABS, { excludeId });
+
+		it("erlaubt das Bearbeiten bei unverändertem Anteil", () => {
+			expect(edit(doubled, 1)).toBeNull();
+		});
+
+		it("erlaubt das Verkleinern auf einen halben Tag", () => {
+			expect(edit(doubled, 0.5)).toBeNull();
+		});
+
+		it("blockt das Vergrößern neben einer weiteren ganzen Abwesenheit", () => {
+			expect(edit([e("a1", ABS, DAY, 0.5), e("a2", ABS, DAY, 1)], 1)).toBe("absence-taken");
+		});
+
+		it("blockt weiterhin einen neuen Eintrag", () => {
+			expect(
+				dayConflict(doubled, { activityId: ABS, startTs: DAY, dayFraction: 0.5 }, ABS)
+			).toBe("absence-taken");
+		});
+
+		it("blockt einen Eintrag, der von einem anderen Tag hierher wechselt", () => {
+			expect(edit([e("a1", ABS, NEXT, 1), e("a2", ABS, DAY, 1)], 1)).toBe("absence-taken");
+		});
+
+		it("blockt einen Eintrag, der von Projektzeit zur Abwesenheit wechselt", () => {
+			expect(edit([e("a1", "proj", DAY), e("a2", ABS, DAY, 1)], 0.5)).toBe("absence-taken");
+		});
+	});
+
 	it("behandelt fehlendes dayFraction als ganzen Tag", () => {
 		const entries = [e("a", ABS, DAY)]; // kein dayFraction -> ganzer Tag
 		expect(dayConflict(entries, { activityId: "proj", startTs: DAY }, ABS)).toBe(
