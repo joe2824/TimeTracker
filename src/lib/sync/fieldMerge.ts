@@ -131,14 +131,9 @@ function unmaintained(s: FieldStamped): boolean {
 	return stamps.length > 0 && (s.updatedAt ?? 0) > Math.max(...stamps);
 }
 
-/**
- * Ob ein Stand zu einem Feld überhaupt eine Aussage trägt. Ohne Stempel tut er
- * das nur, wo ein vorhandenes Feld gesetzt worden sein muss - wo
- * Voreinstellungen gelten, ist es bloß nie geändert worden.
- */
-function writtenBy(s: FieldStamped, slot: string, keys: string[], rules: FieldRules): boolean {
-	if (s.fieldUpdatedAt?.[slot] !== undefined) return true;
-	return !rules.defaults && keys.some((k) => Object.hasOwn(s, k));
+/** Ob ein Stand zu einem Feld überhaupt eine Aussage trägt: einen Stempel oder das Feld selbst. */
+function writtenBy(s: FieldStamped, slot: string, keys: string[]): boolean {
+	return s.fieldUpdatedAt?.[slot] !== undefined || keys.some((k) => Object.hasOwn(s, k));
 }
 
 /**
@@ -151,18 +146,20 @@ function writtenBy(s: FieldStamped, slot: string, keys: string[], rules: FieldRu
  * Sind die Feldstempel des insgesamt jüngeren Standes nicht mitgeführt, zählt
  * für seine abweichenden Felder die Zeit des Datensatzes. Nur für ihn: so
  * fällt ein Irrtum höchstens auf „der Datensatz entscheidet als Ganzes" zurück.
+ * Nicht, wo Voreinstellungen gelten: dort rückt die Zeit des Datensatzes auch
+ * vor, wenn die App eine fehlende Voreinstellung bloß ausschreibt.
  */
 export function mergeFields<T extends FieldStamped>(local: T, remote: T, rules: FieldRules): T {
 	const whole = pickWinner(local, remote) === "local" ? local : remote;
 	const out = { ...remote } as Loose;
 	const stamps: FieldStamps = {};
-	const heal = unmaintained(whole);
+	const heal = !rules.defaults && unmaintained(whole);
 	for (const [slot, keys] of slotsOf(rules, local, remote)) {
 		let l = stampOf(local, slot, keys, rules);
 		let r = stampOf(remote, slot, keys, rules);
 		if (
 			heal &&
-			writtenBy(whole, slot, keys, rules) &&
+			writtenBy(whole, slot, keys) &&
 			valuesOf(local, keys, rules) !== valuesOf(remote, keys, rules)
 		) {
 			if (whole === local) l = whole.updatedAt ?? l;
@@ -194,12 +191,13 @@ export function sameFields(a: SyncMeta, b: SyncMeta): boolean {
 
 /**
  * Ob beim Zusammenführen eine eigene Änderung unterlegen ist: ein Feld aus dem
- * letzten eigenen Schreibvorgang, das jetzt anders lautet.
+ * letzten eigenen Schreibvorgang, das jetzt anders lautet. Sein Stempel kann
+ * über der Zeit des Datensatzes liegen - siehe `stampFields`.
  */
 export function lostLocalField<T extends FieldStamped>(local: T, merged: T, rules: FieldRules): boolean {
 	if (local.updatedAt === undefined) return false;
 	for (const [slot, keys] of slotsOf(rules, local)) {
-		if (stampOf(local, slot, keys, rules) !== local.updatedAt) continue;
+		if (stampOf(local, slot, keys, rules) < local.updatedAt) continue;
 		if (valuesOf(local, keys, rules) !== valuesOf(merged, keys, rules)) return true;
 	}
 	return false;

@@ -140,6 +140,17 @@ describe("mergeSettings", () => {
 	});
 });
 
+describe("Schreibvorgang ohne geänderten Wert", () => {
+	it("lässt eine jüngere Änderung des anderen Geräts gewinnen", () => {
+		// Schreibt die App eine fehlende Voreinstellung nur aus, rückt die Zeit des
+		// Datensatzes vor, ohne dass ein Feld neuer wäre.
+		const local = settings({ bossEmail: "alt@firma.de", updatedAt: 200, deviceId: "a", fieldUpdatedAt: { bossEmail: 100 } });
+		const remote = settings({ bossEmail: "neu@firma.de", updatedAt: 150, deviceId: "b", rev: 2, fieldUpdatedAt: { bossEmail: 150 } });
+
+		expect(mergeSettings(local, remote).bossEmail).toBe("neu@firma.de");
+	});
+});
+
 describe("lostLocalSetting", () => {
 	const base = settings({ reportSentMonths: [], updatedAt: 10, deviceId: "a", rev: 1 });
 	/** Ein Schreibvorgang auf `from`, gestempelt wie vom Schreib-Haken. */
@@ -202,17 +213,4 @@ describe("lostLocalSetting", () => {
 		expect(lostLocalSetting(local, merged)).toBe(false);
 	});
 
-	it("meldet einen Vermerk, eine Ablehnung oder ein Stichwort, das im Ergebnis fehlt", () => {
-		const local = written(
-			base,
-			{ reportSentMonths: ["2026-08"], teamMergeDeclined: ["x"], calendarKeywordMap: { standup: "a1" } },
-			50
-		);
-		const later = written(local, { usageLastDay: "2026-10-05" }, 100);
-
-		expect(lostLocalSetting(later, { ...later, reportSentMonths: [] })).toBe(true);
-		expect(lostLocalSetting(later, { ...later, teamMergeDeclined: [] })).toBe(true);
-		expect(lostLocalSetting(later, { ...later, calendarKeywordMap: {} })).toBe(true);
-		expect(lostLocalSetting(later, later)).toBe(false);
-	});
 });

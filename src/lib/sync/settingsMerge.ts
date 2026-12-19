@@ -36,13 +36,11 @@ export function mergeSettings(local: StampedSettings, remote: StampedSettings): 
 	};
 }
 
-const missesAny = (own: string[] | undefined, merged: string[] | undefined): boolean =>
-	(own ?? []).some((item) => !(merged ?? []).includes(item));
-
 /**
  * Ob beim Zusammenführen eine eigene Einstellung unterlegen ist. Was nur
  * wächst, weicht nach dem Vereinigen fast immer vom eigenen Stand ab, ohne
- * dass etwas fehlt - dort zählt nur, was von hier wirklich weg oder anders ist.
+ * dass etwas fehlt - verloren ist dort nur ein eigenes Stichwort, das jetzt
+ * anders zugeordnet ist.
  */
 export function lostLocalSetting(local: StampedSettings, merged: StampedSettings): boolean {
 	const plain = (s: StampedSettings) => {
@@ -50,13 +48,10 @@ export function lostLocalSetting(local: StampedSettings, merged: StampedSettings
 		return rest;
 	};
 	if (lostLocalField(plain(local), plain(merged), SETTINGS_FIELDS)) return true;
-	if (missesAny(local.reportSentMonths, merged.reportSentMonths)) return true;
-	if (missesAny(local.teamMergeDeclined, merged.teamMergeDeclined)) return true;
 
 	const own = local.calendarKeywordMap ?? {};
 	const now = merged.calendarKeywordMap ?? {};
 	const keywords = Object.keys(own);
-	if (keywords.some((k) => !Object.hasOwn(now, k))) return true;
 	// Auf die eigenen Stichwörter beschränkt, entscheidet der Feldstempel wie bei
 	// jedem anderen Feld, ob eine abweichende Zuordnung eine eigene Änderung trifft.
 	const { updatedAt, fieldUpdatedAt } = local;

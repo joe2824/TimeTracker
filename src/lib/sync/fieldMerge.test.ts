@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry, SyncMeta } from "../types";
-import { ACTIVITY_FIELDS, ENTRY_FIELDS, mergeFields, overlayTouched, stampFields } from "./fieldMerge";
+import { ACTIVITY_FIELDS, ENTRY_FIELDS, lostLocalField, mergeFields, overlayTouched, stampFields } from "./fieldMerge";
 
 const base: Entry = {
 	id: "e1",
@@ -188,6 +188,17 @@ describe("Feldstempel, die eine ältere App-Version nicht gepflegt hat", () => {
 		const merged = mergeFields(account, device, rules);
 
 		expect(merged).toMatchObject({ theme: "dark", weekStart: 0 });
-		expect(merged.fieldUpdatedAt).toEqual({ theme: 100, weekStart: 300 });
+		expect(merged.fieldUpdatedAt).toEqual({ theme: 100, weekStart: 90 });
+	});
+});
+
+describe("lostLocalField", () => {
+	it("erkennt die eigene Änderung auch, wenn ihr Stempel über der Zeit des Datensatzes liegt", () => {
+		// Nach einer vorgehenden fremden Uhr liegt der Stempel der eigenen Änderung
+		// über `updatedAt` - unterliegt sie später doch, ist das trotzdem ein Verlust.
+		const local: Loose = { id: "x", note: "hier", updatedAt: 600, deviceId: "b", fieldUpdatedAt: { note: 3601 } };
+		const merged: Loose = { ...local, note: "dort", fieldUpdatedAt: { note: 4800 } };
+
+		expect(lostLocalField(local, merged, ACTIVITY_FIELDS)).toBe(true);
 	});
 });
