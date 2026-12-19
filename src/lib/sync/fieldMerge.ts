@@ -48,7 +48,10 @@ type Loose = Record<string, unknown>;
 function slotsOf(rules: FieldRules, ...sides: object[]): Map<string, string[]> {
 	const slots = new Map<string, string[]>();
 	for (const side of sides) {
-		for (const key of Object.keys(side)) {
+		// Auch die gestempelten Namen: ein entferntes Feld lebt nur noch dort, und
+		// ohne seinen Stempel brächte ein Gerät mit altem Stand es zurück.
+		const stamped = Object.keys((side as FieldStamped).fieldUpdatedAt ?? {});
+		for (const key of [...Object.keys(side), ...stamped]) {
 			if (NOT_A_FIELD.has(key)) continue;
 			const group = rules.groups?.find((g) => g.includes(key));
 			const slot = group ? group[0] : key;
@@ -90,9 +93,10 @@ export function pickWinner<T extends SyncMeta>(local: T, remote: T): "local" | "
 }
 
 /**
- * Die Feldstempel für einen Schreibvorgang: geänderte Felder bekommen `now`,
- * die übrigen behalten ihren. Bringt `after` für ein Feld einen jüngeren
- * Stempel mit, bleibt der - so legt der Abgleich Zusammengeführtes ab.
+ * Die Feldstempel für einen Schreibvorgang: geänderte Felder bekommen `now`
+ * (mindestens aber mehr als ihr bisheriger Stempel), die übrigen behalten
+ * ihren. Bringt `after` für ein Feld einen jüngeren Stempel mit, bleibt der -
+ * so legt der Abgleich Zusammengeführtes ab.
  */
 export function stampFields<T extends FieldStamped>(
 	before: T | null,
@@ -106,10 +110,35 @@ export function stampFields<T extends FieldStamped>(
 		const old = stampOf(prior, slot, keys, rules);
 		const given = after.fieldUpdatedAt?.[slot] ?? 0;
 		if (given > old) stamps[slot] = given;
-		else if (valuesOf(prior, keys, rules) !== valuesOf(after, keys, rules)) stamps[slot] = now;
+		// Über dem ersetzten Stempel, auch wenn die Uhr dahinter zurückliegt: ging
+		// die eines anderen Geräts vor, setzte es sonst seinen alten Wert wieder durch.
+		else if (valuesOf(prior, keys, rules) !== valuesOf(after, keys, rules)) stamps[slot] = Math.max(now, old + 1);
 		else if (old > 0) stamps[slot] = old;
 	}
 	return { ...after, fieldUpdatedAt: stamps };
+}
+
+/**
+ * Ob die Feldstempel eines Standes zuletzt nicht mitgeführt wurden: eine
+ * App-Version ohne Feldstempel reicht sie unverändert durch und setzt nur die
+ * Zeit des Datensatzes neu - die liegt dann über jedem von ihnen.
+ *
+ * Eine leere Liste zählt nicht: die trägt ein nie abgeglichener Bestand, und
+ * der darf den Stand des Kontos nicht verdrängen.
+ */
+function unmaintained(s: FieldStamped): boolean {
+	const stamps = Object.values(s.fieldUpdatedAt ?? {});
+	return stamps.length > 0 && (s.updatedAt ?? 0) > Math.max(...stamps);
+}
+
+/**
+ * Ob ein Stand zu einem Feld überhaupt eine Aussage trägt. Ohne Stempel tut er
+ * das nur, wo ein vorhandenes Feld gesetzt worden sein muss - wo
+ * Voreinstellungen gelten, ist es bloß nie geändert worden.
+ */
+function writtenBy(s: FieldStamped, slot: string, keys: string[], rules: FieldRules): boolean {
+	if (s.fieldUpdatedAt?.[slot] !== undefined) return true;
+	return !rules.defaults && keys.some((k) => Object.hasOwn(s, k));
 }
 
 /**
@@ -118,14 +147,27 @@ export function stampFields<T extends FieldStamped>(
  *
  * Gleich alt und doch verschieden sind Felder nur zwischen Ständen ohne
  * Feldstempel - dort entscheidet der Datensatz als Ganzes.
+ *
+ * Sind die Feldstempel des insgesamt jüngeren Standes nicht mitgeführt, zählt
+ * für seine abweichenden Felder die Zeit des Datensatzes. Nur für ihn: so
+ * fällt ein Irrtum höchstens auf „der Datensatz entscheidet als Ganzes" zurück.
  */
 export function mergeFields<T extends FieldStamped>(local: T, remote: T, rules: FieldRules): T {
 	const whole = pickWinner(local, remote) === "local" ? local : remote;
 	const out = { ...remote } as Loose;
 	const stamps: FieldStamps = {};
+	const heal = unmaintained(whole);
 	for (const [slot, keys] of slotsOf(rules, local, remote)) {
-		const l = stampOf(local, slot, keys, rules);
-		const r = stampOf(remote, slot, keys, rules);
+		let l = stampOf(local, slot, keys, rules);
+		let r = stampOf(remote, slot, keys, rules);
+		if (
+			heal &&
+			writtenBy(whole, slot, keys, rules) &&
+			valuesOf(local, keys, rules) !== valuesOf(remote, keys, rules)
+		) {
+			if (whole === local) l = whole.updatedAt ?? l;
+			else r = whole.updatedAt ?? r;
+		}
 		const from = (l > r ? local : r > l ? remote : whole) as Loose;
 		for (const k of keys) {
 			if (Object.hasOwn(from, k)) out[k] = from[k];
