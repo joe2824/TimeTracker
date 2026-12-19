@@ -985,6 +985,22 @@ describe("Kein Echo", () => {
 		const secondOne = await on(desktop, (engine) => engine.sync());
 		expect(secondOne!.pushed).toBe(0);
 	});
+
+	it("laedt einen Eintrag mit entferntem Feld nicht in jedem Durchgang erneut hoch", async () => {
+		// Der Stempel des entfernten Feldes bleibt, das Feld selbst fehlt auf beiden
+		// Seiten. Geht er beim Zusammenführen mit dem eigenen Echo verloren, weicht
+		// das Ergebnis vom Serverstand ab - und der Eintrag geht endlos hinauf.
+		const phone = await deviceWith("handy", entry("e1", { dayFraction: 0.5 }));
+		await afterwards();
+		await changeAndSync(phone, async () => {
+			const [{ dayFraction: _, ...fullDay }] = await store.loadEntries(MONTH);
+			await store.saveEntries(MONTH, [fullDay]);
+		});
+		expect((await entries(phone))[0].fieldUpdatedAt).toHaveProperty("dayFraction");
+
+		const again = await on(phone, (engine) => engine.sync());
+		expect(again!.pushed).toBe(0);
+	});
 });
 
 describe("Sparsamkeit", () => {
