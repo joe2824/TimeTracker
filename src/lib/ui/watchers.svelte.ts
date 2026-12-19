@@ -40,6 +40,14 @@ let lastRunStart: number | null = null;
 let longTimerSyncing = false;
 /** Für diesen Lauf ist der Abgleich vor der Warnung durch - geklappt oder nicht. */
 let longTimerSynced = false;
+/**
+ * So lange darf der Abgleich die Warnung aufhalten. Die Anfragen haben kein
+ * eigenes Zeitlimit: nach dem Standby oder hinter einer Anmeldeseite im WLAN
+ * bleibt er sonst ohne Ende hängen, und die Warnung käme nie.
+ */
+const LONG_TIMER_SYNC_TIMEOUT_MS = 30 * 1000;
+/** Die laufende Frist für den Abgleich vor der Warnung. */
+let longTimerDeadline: ReturnType<typeof setTimeout> | null = null;
 /** Zuletzt gesetzter Tray-Tooltip (vermeidet IPC bei unveränderter Anzeige). */
 let lastTooltip = "";
 
@@ -126,11 +134,17 @@ async function dailyPing(s: Settings): Promise<void> {
 	}
 }
 
+function clearLongTimerDeadline() {
+	if (longTimerDeadline) clearTimeout(longTimerDeadline);
+	longTimerDeadline = null;
+}
+
 function resetFlags() {
 	autoStopNotified = false;
 	lastPomoKey = null;
 	idlePromptShown = false;
 	longTimerSynced = false;
+	clearLongTimerDeadline();
 	watchers.longTimerPrompt = null;
 }
 
@@ -150,8 +164,19 @@ function longTimerStateFresh(runStart: number | null): boolean {
 			.catch(() => {})
 			.finally(() => {
 				longTimerSyncing = false;
-				if (lastRunStart === runStart) longTimerSynced = true;
+				if (lastRunStart === runStart) {
+					clearLongTimerDeadline();
+					longTimerSynced = true;
+				}
 			});
+	}
+	// Getrennt vom Anstoßen: hängt noch der Abgleich eines früheren Laufs, startet
+	// für diesen keiner - seine Frist braucht er trotzdem.
+	if (!longTimerDeadline) {
+		longTimerDeadline = setTimeout(() => {
+			longTimerDeadline = null;
+			if (lastRunStart === runStart) longTimerSynced = true;
+		}, LONG_TIMER_SYNC_TIMEOUT_MS);
 	}
 	return false;
 }
@@ -280,6 +305,7 @@ export function startWatchers(): void {
 export function stopWatchers(): void {
 	if (interval) clearInterval(interval);
 	interval = null;
+	clearLongTimerDeadline();
 }
 
 /**

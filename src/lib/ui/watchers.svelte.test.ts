@@ -282,6 +282,72 @@ describe("Auto-Stop-Warnung", () => {
 			expect(messages.send).toHaveBeenCalledTimes(1);
 		});
 
+		describe("wenn der Abgleich hängt", () => {
+			/** Gibt den hängenden Abgleich frei - sonst bliebe er für die folgenden Tests offen. */
+			let finish = () => {};
+
+			beforeEach(() => {
+				accountMock.syncNow.mockImplementation(() => new Promise<void>((r) => (finish = r)));
+			});
+
+			afterEach(async () => {
+				finish();
+				await tick();
+			});
+
+			it("warnt nach Ablauf der Frist mit dem lokalen Stand", async () => {
+				timerRunningSince(10 * 3600 + 5);
+
+				await tick(29);
+				expect(accountMock.syncNow).toHaveBeenCalledTimes(1);
+				expect(watchers.longTimerPrompt).toBeNull();
+				expect(messages.send).not.toHaveBeenCalled();
+
+				await tick(3);
+				expect(watchers.longTimerPrompt).toMatchObject({ activityId: P1 });
+				expect(messages.send).toHaveBeenCalledTimes(1);
+			});
+
+			it("gibt einem neuen Lauf seine eigene, volle Frist", async () => {
+				timerRunningSince(10 * 3600 + 5);
+				await tick(20);
+
+				timerRunningSince(10 * 3600 + 5, P2);
+				// Die Frist des ersten Laufs wäre hier abgelaufen.
+				await tick(15);
+				expect(watchers.longTimerPrompt).toBeNull();
+				expect(messages.send).not.toHaveBeenCalled();
+
+				await tick(17);
+				expect(watchers.longTimerPrompt).toMatchObject({ activityId: P2 });
+				expect(messages.send).toHaveBeenCalledTimes(1);
+			});
+
+			it("warnt nicht mehr, wenn der Timer vor Ablauf der Frist endet", async () => {
+				timerRunningSince(10 * 3600 + 5);
+				await tick(20);
+
+				app.running = null;
+				await tick(15);
+
+				expect(watchers.longTimerPrompt).toBeNull();
+				expect(messages.send).not.toHaveBeenCalled();
+			});
+		});
+
+		it("räumt die Frist auf, sobald der Abgleich fertig ist", async () => {
+			let finish = () => {};
+			accountMock.syncNow.mockReturnValue(new Promise<void>((r) => (finish = r)));
+			const idleTimers = vi.getTimerCount();
+			timerRunningSince(10 * 3600 + 5);
+			await tick(2);
+
+			finish();
+			await tick();
+
+			expect(vi.getTimerCount()).toBe(idleTimers);
+		});
+
 		it("wartet, bis das Konto geladen ist", async () => {
 			accountMock.ready = false;
 			accountMock.linked = false;
