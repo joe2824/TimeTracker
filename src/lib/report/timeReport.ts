@@ -230,9 +230,9 @@ export function withEstimatedHours(day: TimeReportDay): TimeReportDay {
 	return { ...day, hours: Math.round(deductBreakFromHours(gross) * 100) / 100, estimated: true };
 }
 
-/** In LOGA ist nur „Kommen“ gestempelt – das Gehen fehlt noch. */
+/** In LOGA ist nur eine Seite gestempelt – „Kommen“ oder „Gehen“ fehlt. */
 export function isOpenDay(day: TimeReportDay): boolean {
-	return !!day.firstIn && !day.lastOut;
+	return !!day.firstIn !== !!day.lastOut;
 }
 
 // ---------- Einlesen ----------

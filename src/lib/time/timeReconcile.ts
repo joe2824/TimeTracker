@@ -32,7 +32,7 @@ export type ReconcileStatus =
 	| "over"
 	/** LOGA kennt keine Stunden (Wochenende/frei) und hier ist auch nichts erfasst */
 	| "free"
-	/** in LOGA ist nur „Kommen“ gestempelt – der Tag ist dort noch nicht fertig */
+	/** in LOGA fehlt „Kommen“ oder „Gehen“ – der Tag ist dort noch nicht fertig */
 	| "open";
 
 export interface ReconcileDay {
@@ -169,8 +169,8 @@ export function reconcile(
 			status = "ok";
 		}
 
-		// Nur „Kommen“ gestempelt: LOGA ist mit dem Tag noch nicht durch. Die
-		// Stunden dort sind bis zum Gehen das Tagessoll und keine gemessene Zeit –
+		// Nur eine Seite gestempelt: LOGA ist mit dem Tag noch nicht durch. Die
+		// Stunden dort sind bis dahin das Tagessoll und keine gemessene Zeit –
 		// „zu viel“ wäre ebenso eine Falschmeldung wie „fehlt“, und ein Nachtrag
 		// schriebe Projektzeit in den Rest des laufenden Tages.
 		if (status !== "ok" && isOpenDay(report)) status = "open";

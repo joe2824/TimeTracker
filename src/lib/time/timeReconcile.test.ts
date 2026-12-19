@@ -157,6 +157,14 @@ describe("reconcile", () => {
 		expect(planFill(r.days[0], [])).toBeNull();
 	});
 
+	it("behandelt ein fehlendes Kommen wie ein fehlendes Gehen", () => {
+		const r = reconcile([day({ firstIn: null, lastOut: "17:10", hours: 7.5 })], [], OPTS);
+		expect(r.days[0].status).toBe("open");
+		expect(r.days[0].looksLikeAbsence).toBe(false);
+		expect(r.missing).toBe(0);
+		expect(planFill(r.days[0], [])).toBeNull();
+	});
+
 	it("haelt ein leeres Wochenende fuer unauffaellig", () => {
 		const r = reconcile([day({ date: "2026-01-10", firstIn: null, lastOut: null, hours: 0 })], [], OPTS);
 		expect(r.days[0].status).toBe("free");

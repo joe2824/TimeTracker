@@ -611,7 +611,9 @@
 	}
 
 	function stampLabel(day: ReconcileDay): string {
-		return hasStamps(day.report) ? `${day.report.firstIn}–${day.report.lastOut}` : "—";
+		const { firstIn, lastOut } = day.report;
+		if (!firstIn && !lastOut) return "—";
+		return `${firstIn ?? "?"}–${lastOut ?? "?"}`;
 	}
 </script>
 
@@ -1051,7 +1053,7 @@
 										{:else if day.status === "open"}
 											<!-- Tag in LOGA noch nicht fertig – ein Vergleich sagt hier noch nichts. -->
 											<span class="text-muted-foreground text-xs">
-												in LOGA nur „Kommen“ gestempelt ({day.report.firstIn})
+												in LOGA fehlt „{day.report.firstIn ? "Gehen" : "Kommen"}“
 											</span>
 										{:else if day.status === "ok"}
 											<span class="text-muted-foreground text-xs">—</span>
