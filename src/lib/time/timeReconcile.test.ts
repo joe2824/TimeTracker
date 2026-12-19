@@ -80,6 +80,23 @@ describe("reconcile", () => {
 		expect(r.over).toBe(0);
 	});
 
+	it("meldet an einem Tag Zeitausgleich keine fehlende Zeit, wenn LOGA dort das Tagessoll führt", () => {
+		// LOGA weist den abgefeierten Tag je nach Buchungsstand mit 0 h oder mit
+		// dem Tagessoll aus. Der Zeitausgleich deckt die Lücke, ohne je Überhang zu sein.
+		const timeOff = { ...absence("2026-01-12", 1), timeOff: true };
+		const r = reconcile([day({ firstIn: null, lastOut: null, hours: 7.5 })], [timeOff], OPTS);
+		expect(r.days[0]).toMatchObject({ status: "ok", diff: 0 });
+		expect(r.missing).toBe(0);
+		expect(planFill(r.days[0], [timeOff])).toBeNull();
+	});
+
+	it("deckt mit einem halben Tag Zeitausgleich nur die halbe Lücke", () => {
+		const timeOff = { ...absence("2026-01-12", 0.5), timeOff: true };
+		const r = reconcile([day({ firstIn: null, lastOut: null, hours: 7.5 })], [timeOff], OPTS);
+		expect(r.days[0].status).toBe("partial");
+		expect(r.days[0].diff).toBeCloseTo(3.75);
+	});
+
 	it("rechnet an einem halben Tag Zeitausgleich nur die gearbeitete Zeit", () => {
 		// Vormittags gearbeitet, nachmittags abgefeiert: LOGA kennt genau die
 		// gestempelten 3,75 h - mehr darf hier nicht stehen.

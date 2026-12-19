@@ -120,6 +120,7 @@ export function reconcile(
 	// gearbeiteten Zeit abgezogen, nie von einem Urlaubstag.
 	const work = dayWorkHours(entries, absenceIds, now);
 	const absence = new Map<string, number>();
+	const timeOff = new Map<string, number>();
 	const fullDayAbsence = new Set<string>();
 	const anyAbsence = new Set<string>();
 	const filled = new Set<string>();
@@ -132,6 +133,7 @@ export function reconcile(
 			// mitzählen, stünde an JEDEM solchen Tag ein "zu viel erfasst".
 			// Belegt bleibt der Tag trotzdem - der Nachtrag soll nichts hineinschreiben.
 			if (e.timeOff !== true) absence.set(day, (absence.get(day) ?? 0) + h);
+			else timeOff.set(day, (timeOff.get(day) ?? 0) + h);
 			anyAbsence.add(day);
 			if ((e.dayFraction ?? 1) >= 1) fullDayAbsence.add(day);
 		}
@@ -153,8 +155,12 @@ export function reconcile(
 		// (LOGA meldet 0 h) auf die geschätzten Stunden aufgelöst wird – wirkt
 		// dadurch bei jedem Aufruf, nicht erst nach einem erneuten Einlesen.
 		const report = withEstimatedHours(rawReport);
-		const trackedHours = roundToMinute(tracked.get(report.date) ?? 0);
 		const reportHours = roundToMinute(report.hours);
+		// Führt LOGA den abgefeierten Tag doch mit Stunden (dem Tagessoll), deckt
+		// der Zeitausgleich die Lücke – aber nie mehr, sonst wäre er wieder Überhang.
+		const plain = tracked.get(report.date) ?? 0;
+		const covered = Math.min(timeOff.get(report.date) ?? 0, Math.max(0, reportHours - plain));
+		const trackedHours = roundToMinute(plain + covered);
 		const diff = roundToMinute(reportHours - trackedHours);
 
 		let status: ReconcileStatus;
