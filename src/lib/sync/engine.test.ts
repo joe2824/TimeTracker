@@ -602,6 +602,63 @@ describe("Ueber Monatsgrenzen hinweg", () => {
 		expect(await entries(desktop, MONTH)).toEqual([]);
 	});
 
+	it("bringt eine offene Aenderung durch, wenn der Abgleich den Eintrag um Monate umhaengt", async () => {
+		const phone = await phoneWith(entry("e1"));
+		const desktop = new FakeDevice("rechner");
+		await on(desktop, (engine) => engine.sync());
+		await afterwards();
+
+		const shift = 92 * 86400_000;
+		await on(phone, async (engine) => {
+			const cur = (await store.loadEntries(MONTH))[0];
+			await store.saveEntries(MONTH, []);
+			await store.saveEntries("2026-10", [
+				{ ...cur, startTs: cur.startTs + shift, endTs: cur.endTs! + shift }
+			]);
+			return engine.sync();
+		});
+		await afterwards();
+
+		// Der Rechner kennt den Umzug nicht und ändert nur die Notiz: feldweise
+		// gewinnt die Zeit des Handys, der Eintrag wandert hier nach Oktober.
+		await on(desktop, async (engine) => {
+			const cur = (await store.loadEntries(MONTH))[0];
+			await store.saveEntries(MONTH, [{ ...cur, note: "vom Rechner" }]);
+			await engine.sync();
+			expect(pendingChanges()).toEqual([]);
+			expect(await store.loadEntries(MONTH)).toEqual([]);
+			expect((await store.loadEntries("2026-10")).map((e) => e.note)).toEqual(["vom Rechner"]);
+		});
+
+		await on(phone, (engine) => engine.sync());
+		expect((await entries(phone, "2026-10")).map((e) => e.note)).toEqual(["vom Rechner"]);
+	});
+
+	it("laedt eine offene Aenderung hoch, deren vermerkter Monat nicht mehr stimmt", async () => {
+		// Der Stand eines Geräts, das mit einer älteren Fassung hängen geblieben ist:
+		// der Eintrag liegt im Oktober, vorgemerkt ist er noch für Juli.
+		const desktop = new FakeDevice("rechner");
+		await withoutAccount(desktop, async () => {
+			await store.saveEntries("2026-10", [
+				entry("e1", { startTs: Date.UTC(2026, 9, 15, 7), endTs: Date.UTC(2026, 9, 15, 10), note: "vom Rechner" })
+			]);
+			await store.saveOutbox([{ kind: "entry", id: "e1", month: MONTH, deleted: false, at: Date.now() }]);
+		});
+
+		const result = await on(desktop, async (engine) => {
+			const r = await engine.sync();
+			expect(pendingChanges()).toEqual([]);
+			return r;
+		});
+		expect(result!.pushed).toBe(1);
+
+		const phone = new FakeDevice("handy");
+		await on(phone, (engine) => engine.sync());
+		expect((await entries(phone, "2026-10")).map((e) => e.note)).toEqual(["vom Rechner"]);
+		// Und nicht als Löschung: der Eintrag bleibt auch hier liegen.
+		expect(await entries(desktop, "2026-10")).toHaveLength(1);
+	});
+
 	it("laesst hoechstens einen Timer laufen, auch ueber zwei Monate", async () => {
 		// Am Monatsende am Handy gestartet, im nächsten Monat am Rechner noch
 		// einmal. Zwei laufende Timer in zwei Dateien - monatsweise betrachtet stand
@@ -700,6 +757,25 @@ describe("Was der Mensch erfahren muss", () => {
 
 		expect(result!.lostEdits).toBe(1);
 		expect((await entries(desktop))[0].note).toBe("handy zwei");
+	});
+
+	it("meldet keinen Verlust, wenn zwei Geraete je einen Monat als gesendet vermerken", async () => {
+		const phone = new FakeDevice("handy");
+		const desktop = new FakeDevice("rechner");
+		await changeAndSync(phone, () => store.saveSettings({ ...defaultSettings, timeZone: "Europe/Berlin" }));
+		await on(desktop, (engine) => engine.sync());
+
+		await afterwards();
+		await changeAndSync(phone, async () =>
+			store.saveSettings({ ...(await store.loadSettings()), reportSentMonths: ["2026-09"] })
+		);
+		await afterwards();
+		const result = await changeAndSync(desktop, async () =>
+			store.saveSettings({ ...(await store.loadSettings()), reportSentMonths: ["2026-08"] })
+		);
+
+		expect(result!.lostEdits).toBe(0);
+		expect((await on(desktop, () => store.loadSettings())).reportSentMonths).toEqual(["2026-08", "2026-09"]);
 	});
 
 	it("raeumt eine unterlegene Einstellungs-Aenderung aus der Outbox auf", async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../types";
 import { stampFields as stampWith } from "./fieldMerge";
-import { mergeSettings, SETTINGS_FIELDS, type StampedSettings } from "./settingsMerge";
+import { lostLocalSetting, mergeSettings, SETTINGS_FIELDS, type StampedSettings } from "./settingsMerge";
 
 const stampFields = (before: StampedSettings | null, after: StampedSettings, now: number) =>
 	stampWith(before, after, now, SETTINGS_FIELDS);
@@ -137,5 +137,82 @@ describe("mergeSettings", () => {
 
 		expect(merged.calendarKeywordMap).toEqual({ standup: "a1", review: "a3", planung: "a4" });
 		expect(merged.teamMergeDeclined).toEqual(["x", "y"]);
+	});
+});
+
+describe("lostLocalSetting", () => {
+	const base = settings({ reportSentMonths: [], updatedAt: 10, deviceId: "a", rev: 1 });
+	/** Ein Schreibvorgang auf `from`, gestempelt wie vom Schreib-Haken. */
+	const written = (from: StampedSettings, over: Partial<StampedSettings>, at: number): StampedSettings => ({
+		...stampFields(from, { ...from, ...over }, at),
+		updatedAt: at
+	});
+
+	it("meldet keinen Verlust, wenn zwei Geräte je einen Gesendet-Vermerk beisteuern", () => {
+		const local = written(base, { reportSentMonths: ["2026-08"] }, 100);
+		const remote = { ...written(base, { reportSentMonths: ["2026-09"] }, 90), deviceId: "b", rev: 2 };
+
+		const merged = mergeSettings(local, remote);
+
+		expect(merged.reportSentMonths).toEqual(["2026-08", "2026-09"]);
+		expect(lostLocalSetting(local, merged)).toBe(false);
+	});
+
+	it("meldet keinen Verlust, wenn beide Geräte ein Stichwort und eine Ablehnung dazulernen", () => {
+		const local = written(base, { calendarKeywordMap: { standup: "a1" }, teamMergeDeclined: ["x"] }, 100);
+		const remote = {
+			...written(base, { calendarKeywordMap: { planung: "a4" }, teamMergeDeclined: ["y"] }, 200),
+			deviceId: "b",
+			rev: 2
+		};
+
+		const merged = mergeSettings(local, remote);
+
+		expect(merged.calendarKeywordMap).toEqual({ standup: "a1", planung: "a4" });
+		expect(lostLocalSetting(local, merged)).toBe(false);
+	});
+
+	it("meldet ein gewöhnliches Feld, das einer jüngeren Änderung unterliegt", () => {
+		const local = written(base, { bossEmail: "anna.meier@firma.de" }, 100);
+		const remote = { ...written(base, { bossEmail: "chefin@firma.de" }, 200), deviceId: "b", rev: 2 };
+
+		expect(lostLocalSetting(local, mergeSettings(local, remote))).toBe(true);
+	});
+
+	it("meldet ein gerade umgehängtes Stichwort, das drüben jünger anders zugeordnet wurde", () => {
+		const start = written(base, { calendarKeywordMap: { review: "a2" } }, 20);
+		const local = written(start, { calendarKeywordMap: { review: "a1" } }, 100);
+		const remote = { ...written(start, { calendarKeywordMap: { review: "a3" } }, 200), deviceId: "b", rev: 2 };
+
+		const merged = mergeSettings(local, remote);
+
+		expect(merged.calendarKeywordMap).toEqual({ review: "a3" });
+		expect(lostLocalSetting(local, merged)).toBe(true);
+	});
+
+	it("meldet eine abweichende Zuordnung nicht, wenn der letzte Schreibvorgang sie nicht angefasst hat", () => {
+		const start = written(base, { calendarKeywordMap: { review: "a2" } }, 20);
+		const remapped = written(start, { calendarKeywordMap: { review: "a1" } }, 50);
+		const local = written(remapped, { usageLastDay: "2026-10-05" }, 100);
+		const remote = { ...written(start, { calendarKeywordMap: { review: "a3" } }, 200), deviceId: "b", rev: 2 };
+
+		const merged = mergeSettings(local, remote);
+
+		expect(merged.usageLastDay).toBe("2026-10-05");
+		expect(lostLocalSetting(local, merged)).toBe(false);
+	});
+
+	it("meldet einen Vermerk, eine Ablehnung oder ein Stichwort, das im Ergebnis fehlt", () => {
+		const local = written(
+			base,
+			{ reportSentMonths: ["2026-08"], teamMergeDeclined: ["x"], calendarKeywordMap: { standup: "a1" } },
+			50
+		);
+		const later = written(local, { usageLastDay: "2026-10-05" }, 100);
+
+		expect(lostLocalSetting(later, { ...later, reportSentMonths: [] })).toBe(true);
+		expect(lostLocalSetting(later, { ...later, teamMergeDeclined: [] })).toBe(true);
+		expect(lostLocalSetting(later, { ...later, calendarKeywordMap: {} })).toBe(true);
+		expect(lostLocalSetting(later, later)).toBe(false);
 	});
 });

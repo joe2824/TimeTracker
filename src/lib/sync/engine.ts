@@ -18,14 +18,15 @@ import {
 	pendingChanges,
 	rebaseChanges,
 	refreshPending,
+	relocateChanges,
 	SETTINGS_ID,
 	type PendingChange,
 	type RecordKind
 } from "./outbox";
 import { adoptRev, isAutoEnd, mergeRecord, realEndWinner, resolveOpenEntries, type MergeResult } from "./merge";
 import { contentOf } from "./stamp";
-import { ACTIVITY_FIELDS, ENTRY_FIELDS, lostLocalField, sameFields, stampFields } from "./fieldMerge";
-import { mergeSettings, SETTINGS_FIELDS, type StampedSettings } from "./settingsMerge";
+import { ACTIVITY_FIELDS, ENTRY_FIELDS, sameFields, stampFields } from "./fieldMerge";
+import { lostLocalSetting, mergeSettings, type StampedSettings } from "./settingsMerge";
 import { bucketFor, openRecord, sealRecord, type VaultKey } from "../crypto/vault";
 import { logError, logInfo, logWarn } from "../log";
 import { createSerialQueue } from "../utils";
@@ -460,6 +461,8 @@ export class SyncEngine {
 	/**
 	 * Der Eintrag zu einer vorgemerkten Änderung. Nach einem Zonenwechsel kann er
 	 * einen Monat daneben liegen; ohne diese Suche ginge er als Löschung hoch.
+	 * Liegt er auch dort nicht, wird der ganze Bestand durchgesehen: der vermerkte
+	 * Monat kann veraltet sein, und die Änderung bliebe sonst für immer offen.
 	 */
 	async #pendingEntry(
 		change: PendingChange,
@@ -471,6 +474,12 @@ export class SyncEngine {
 				? [month]
 				: [month, shiftMonthKey(month, -1), shiftMonthKey(month, 1)];
 		for (const m of months) {
+			const hit = (await monthOf(m)).find((e) => e.id === change.id);
+			if (hit) return hit;
+		}
+		if (change.deleted) return undefined;
+		for (const m of await this.#knownMonths()) {
+			if (months.includes(m)) continue;
 			const hit = (await monthOf(m)).find((e) => e.id === change.id);
 			if (hit) return hit;
 		}
@@ -726,6 +735,9 @@ export class SyncEngine {
 		// Entscheidungen dieses Stapels, die der Server erfahren muss - geschrieben
 		// wird am Schreib-Haken vorbei.
 		const noted: PendingChange[] = [];
+		// Umgehängte Einträge mit offener Änderung: die Outbox sucht sie sonst
+		// weiter im alten Monat.
+		const moved = new Map<string, string>();
 		// Hier verworfene Fortsetzungen: kommt ihr Datensatz im selben Stapel noch
 		// einmal, bleibt er draussen.
 		const dropped = new Set<string>();
@@ -868,6 +880,7 @@ export class SyncEngine {
 			if (oldMonth && oldMonth !== finalMonth) {
 				(await monthOf(oldMonth)).delete(r.id);
 				touched.add(oldMonth);
+				if (result.value && open.has(`entry:${r.id}`)) moved.set(r.id, finalMonth);
 			}
 			const monthMap = await monthOf(finalMonth);
 			if (result.value === null) monthMap.delete(r.id);
@@ -888,6 +901,7 @@ export class SyncEngine {
 			// Verzeichnisliste, die vor diesem Durchgang gezogen wurde.
 			this.#rememberMonth(month);
 		}
+		await relocateChanges(moved);
 		await noteChanges(noted);
 		return { lost, staleTimerSplits };
 	}
@@ -1043,7 +1057,7 @@ export class SyncEngine {
 			// Hier steht ein jüngeres Feld, das der Server nicht hat - hinauf damit.
 			await noteChanges([{ kind: "settings", id: SETTINGS_ID, deleted: false, at: Date.now() }]);
 		}
-		return pending && lostLocalField(local, merged, SETTINGS_FIELDS) ? 1 : 0;
+		return pending && lostLocalSetting(local, merged) ? 1 : 0;
 	}
 
 	/**
