@@ -77,6 +77,44 @@ jobs:
             type=raw,value=latest,enable=${{ inputs.stable }}
             type=raw,value=beta,enable=${{ !inputs.stable }}
 
+      # Geprueft wird VOR dem Push: ein Image mit kritischer Schwachstelle soll
+      # gar nicht erst unter `latest` landen. amd64 genuegt - die Pakete sind
+      # auf beiden Architekturen dieselben, und die Layer kommen aus dem Cache.
+      - name: Image fuer den Scan bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64
+          load: true
+          pull: true
+          tags: scan-target:local
+          cache-from: type=gha
+
+      # Schwelle `critical`: Meldungen aus dem Alpine-Unterbau (busybox) stehen
+      # oft wochenlang als `high` da, bevor Alpine ein Paket dafuer hat - eine
+      # strengere Schwelle wuerde in der Zeit jeden Release blockieren.
+      - name: Schwachstellen-Scan (Grype)
+        id: scan
+        uses: anchore/scan-action@v7
+        with:
+          image: scan-target:local
+          fail-build: true
+          severity-cutoff: critical
+          output-format: table
+          output-file: grype.txt
+
+      - name: Scan-Ergebnis in die Zusammenfassung
+        if: always() && steps.scan.outcome != 'skipped'
+        run: |
+          {
+            echo "### Schwachstellen-Scan (Grype)"
+            echo
+            echo '```'
+            cat grype.txt 2>/dev/null || echo "Kein Ergebnis - der Scan ist nicht durchgelaufen."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: docker/build-push-action@v6
         id: push
         with:
