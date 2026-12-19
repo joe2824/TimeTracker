@@ -169,16 +169,20 @@ export function reconcile(
 			status = "ok";
 		}
 
-		// Nur „Kommen“ gestempelt: LOGA ist mit dem Tag noch nicht durch. Was hier
-		// steht, kann dort noch gar nicht ankommen – „zu viel“ wäre eine
-		// Falschmeldung.
-		if (status === "over" && isOpenDay(report)) status = "open";
+		// Nur „Kommen“ gestempelt: LOGA ist mit dem Tag noch nicht durch. Die
+		// Stunden dort sind bis zum Gehen das Tagessoll und keine gemessene Zeit –
+		// „zu viel“ wäre ebenso eine Falschmeldung wie „fehlt“, und ein Nachtrag
+		// schriebe Projektzeit in den Rest des laufenden Tages.
+		if (status !== "ok" && isOpenDay(report)) status = "open";
 
 		// Kein Stempel, aber Stunden: Urlaub, Feiertag oder Gleittag. LOGA
 		// unterscheidet das nicht – hier ist alles drei „Abwesenheit“.
 		const fullDay = hoursPerDay > 0 && Math.abs(reportHours - hoursPerDay) <= tolerance;
 		const halfDay = hoursPerDay > 0 && Math.abs(reportHours - hoursPerDay / 2) <= tolerance;
-		const looksLikeAbsence = !hasStamps(report) && reportHours > 0 && (fullDay || halfDay);
+		// Schon EIN Stempel schliesst das aus: am laufenden Tag fehlt nur das Gehen,
+		// und LOGA führt ihn bis dahin mit dem Tagessoll.
+		const unstamped = !report.firstIn && !report.lastOut;
+		const looksLikeAbsence = unstamped && reportHours > 0 && (fullDay || halfDay);
 		const absenceFraction = fullDay ? 1 : 0.5;
 
 		out.push({

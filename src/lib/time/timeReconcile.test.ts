@@ -147,11 +147,14 @@ describe("reconcile", () => {
 		expect(r.days[0].diff).toBeGreaterThan(0);
 	});
 
-	it("meldet fehlende Zeit auch an einem angefangenen Tag", () => {
-		// Andere Richtung: was LOGA schon gutgeschrieben hat, wird durch ein
-		// späteres Gehen nicht weniger – der Fehlbetrag steht.
-		const r = reconcile([day({ lastOut: null, hours: 4 })], [], OPTS);
-		expect(r.days[0].status).toBe("missing");
+	it("meldet an einem angefangenen Tag auch keine fehlende Zeit", () => {
+		// LOGA führt den Tag bis zum Gehen mit dem Tagessoll: 7,5 h um 09 Uhr
+		// morgens sind nicht gearbeitet, also auch nicht nachzutragen.
+		const r = reconcile([day({ firstIn: "08:59", lastOut: null, hours: 7.5 })], [], OPTS);
+		expect(r.days[0].status).toBe("open");
+		expect(r.missing).toBe(0);
+		expect(r.missingHours).toBe(0);
+		expect(planFill(r.days[0], [])).toBeNull();
 	});
 
 	it("haelt ein leeres Wochenende fuer unauffaellig", () => {
@@ -189,6 +192,14 @@ describe("reconcile", () => {
 
 	it("haelt einen gestempelten Tag nie fuer eine Abwesenheit", () => {
 		expect(reconcile([day()], [], OPTS).days[0].looksLikeAbsence).toBe(false);
+	});
+
+	it("haelt den laufenden Tag nicht fuer eine Abwesenheit", () => {
+		// Nur „Kommen“ gestempelt: LOGA führt den Tag bis zum Gehen mit dem
+		// Tagessoll. Ohne den Blick auf den einzelnen Stempel sähe das aus wie Urlaub.
+		const open = day({ firstIn: "08:59", lastOut: null, hours: 7.5 });
+		const r = reconcile([open], [], OPTS);
+		expect(r.days[0].looksLikeAbsence).toBe(false);
 	});
 
 	it("rechnet eine gebuchte Abwesenheit als erfasste Zeit", () => {
