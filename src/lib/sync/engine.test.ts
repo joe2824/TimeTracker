@@ -729,6 +729,31 @@ describe("Ueber Monatsgrenzen hinweg", () => {
 });
 
 describe("Was der Mensch erfahren muss", () => {
+	it("haelt eine Aenderung nicht offen, die gegen eine juengere Loeschung verloren hat", async () => {
+		const phone = await phoneWith(entry("e1"));
+		const desktop = new FakeDevice("rechner");
+		await on(desktop, (engine) => engine.sync());
+
+		await afterwards();
+		await on(desktop, async () => {
+			const theirs = (await store.loadEntries(MONTH))[0];
+			await store.saveEntries(MONTH, [{ ...theirs, note: "rechner" }]);
+		});
+		await afterwards();
+		await on(phone, async (engine) => {
+			await store.saveEntries(MONTH, []);
+			return engine.sync();
+		});
+
+		const result = await on(desktop, async (engine) => {
+			const r = await engine.sync();
+			expect(pendingChanges()).toEqual([]);
+			return r;
+		});
+		expect(result!.lostEdits).toBe(1);
+		expect(await entries(desktop)).toEqual([]);
+	});
+
 	it("zaehlt eine unterlegene eigene Aenderung auch beim Konflikt-Aufloesen", async () => {
 		// Der häufigste Weg in einen verlorenen Eigenstand führt genau hier
 		// entlang: die eigene Änderung stösst auf einen Konflikt, und beim

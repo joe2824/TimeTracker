@@ -336,6 +336,7 @@ export class SyncEngine {
 		let staleTimerSplits: StaleTimerSplitInfo[] = [];
 		// Auch das Tray-Fenster merkt in outbox.json vor.
 		await refreshPending();
+		this.#missingEntries.clear();
 		for (let round = 0; round < MAX_ROUNDS; round++) {
 			const open = pendingChanges();
 			if (open.length === 0) break;
@@ -464,6 +465,9 @@ export class SyncEngine {
 	 * Liegt er auch dort nicht, wird der ganze Bestand durchgesehen: der vermerkte
 	 * Monat kann veraltet sein, und die Änderung bliebe sonst für immer offen.
 	 */
+	/** Je Hochladen nur einmal den ganzen Bestand nach demselben Eintrag durchsehen. */
+	#missingEntries = new Set<string>();
+
 	async #pendingEntry(
 		change: PendingChange,
 		monthOf: (m: string) => Promise<Entry[]>
@@ -477,12 +481,13 @@ export class SyncEngine {
 			const hit = (await monthOf(m)).find((e) => e.id === change.id);
 			if (hit) return hit;
 		}
-		if (change.deleted) return undefined;
+		if (change.deleted || this.#missingEntries.has(change.id)) return undefined;
 		for (const m of await this.#knownMonths()) {
 			if (months.includes(m)) continue;
 			const hit = (await monthOf(m)).find((e) => e.id === change.id);
 			if (hit) return hit;
 		}
+		this.#missingEntries.add(change.id);
 		return undefined;
 	}
 
@@ -738,6 +743,8 @@ export class SyncEngine {
 		// Umgehängte Einträge mit offener Änderung: die Outbox sucht sie sonst
 		// weiter im alten Monat.
 		const moved = new Map<string, string>();
+		// Offene Änderungen, die sich durch das Einspielen erledigt haben.
+		const settled: Pick<PendingChange, "kind" | "id">[] = [];
 		// Hier verworfene Fortsetzungen: kommt ihr Datensatz im selben Stapel noch
 		// einmal, bleibt er draussen.
 		const dropped = new Set<string>();
@@ -845,6 +852,9 @@ export class SyncEngine {
 				);
 			}
 			if (result.lostLocalEdit) lost++;
+			// Gegen eine Löschung unterlegen: es gibt nichts mehr hochzuladen, und
+			// offen gelassen ginge die Änderung bei jedem Abgleich erneut in den Konflikt.
+			if (result.lostLocalEdit && result.value === null) settled.push({ kind: "entry", id: r.id });
 
 			if (continuation.length > 0) {
 				const last = continuation[continuation.length - 1];
@@ -902,6 +912,7 @@ export class SyncEngine {
 			this.#rememberMonth(month);
 		}
 		await relocateChanges(moved);
+		if (settled.length > 0) await clearChanges(settled);
 		await noteChanges(noted);
 		return { lost, staleTimerSplits };
 	}
